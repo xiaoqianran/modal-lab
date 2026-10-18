@@ -1,103 +1,76 @@
-# 022 · Hunyuan3D-2.1 on L40S
+# 022 · Hunyuan3D 2.1（腾讯官方 Pipeline / Modal L40S）
 
-腾讯 `tencent/Hunyuan3D-2.1` 的精简 Modal 实验。目录只维护 **L40S / Ada sm_89** 路径，不维护第二套 GPU image。
+此实验保留一个部署入口 **app.py**，直接使用腾讯官方 Shape、Paint、网格处理和 PBR GLB 转换，不维护自己版本的 Remesh / UV / Blender 转换器。
 
-022 已迁移到 v2：**单入口 `app.py`**，不再使用 `run.py -> modal_app.py` 二次包装。
+## 官方源码
 
-## 固定栈
+- 仓库：https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1
+- 分支：**main**（每次 Modal 镜像构建重新浅克隆最新 HEAD）
+- 镜像内部路径：/opt/Hunyuan3D-2.1
+- PC2 上的参考源码：upstream/（depth=1，已从本项目 Git 忽略）
+- 2026-10-18 查询到的 main HEAD：82920d643c0dc2f7bfd7255f45f62d386edfe60c
+- 新版本实际使用的 Commit 会通过 probe() / 输出 JSON 记录；并非永远固定为上述 SHA。
 
-- GPU: `L40S`
-- CUDA: `12.4.1`
-- PyTorch: `2.5.1`
-- CUDA arch: `8.9`
-- Upstream: `Tencent-Hunyuan/Hunyuan3D-2.1`
-- Upstream commit: `82920d643c0dc2f7bfd7255f45f62d386edfe60c`
-- Weights: `tencent/Hunyuan3D-2.1`
-- License: Tencent Hunyuan 3D 2.1 Community License
+**重要：** 使用 run_commands(force_build=True) 确保每次构建重新拉取 main，因此每次启动任务可能触发重新克隆、重新编译 CUDA 扩展。可以获得更新，但无法保证未来官方 Commit 向后兼容。要稳定复现某次结果，请记录输出里的 upstream_commit。
 
-`custom_rasterizer` 和 `mesh_inpaint_processor` 都在 Modal image build 阶段编译。Worker 运行时不再 `pip install`、不再现场编 CUDA 扩展。
+## 环境
 
-## 结构
+- Modal L40S（sm_89）
+- CUDA 12.4.1、PyTorch 2.5.1、Python 3.10
+- 官方权重：tencent/Hunyuan3D-2.1
+- 官方 custom_rasterizer / mesh_inpaint_processor 在镜像构建阶段编译
+- 使用官方 Trimesh + PyMeshLab 网格简化，默认 40,000 面
+- Paint 使用官方多视角生成、UV、纹理烘焙和修复
+- PBR GLB 调用官方 gradio_app.py 所使用的 create_glb_with_pbr_materials()
+- 不启用 FlashVDM、torch.compile、第三方加速或自定义 Monkey Patch
 
-```text
-022-hunyuan3d-2.1/
-├── app.py              # 唯一 CLI + Modal app + remote worker
-├── tests/test_app.py   # 本地 CLI / planning 测试
-├── examples/
-├── gallery/
-├── viewer/
-└── README.md
-```
+## 使用命令
 
-远程推理主体仍保持高内聚：
+从 modal-lab 根目录：
 
-```text
-app.py
- ├── Modal Image
- ├── Hunyuan3D21.load()
- ├── Hunyuan3D21.probe()
- ├── Hunyuan3D21.generate()
- └── local entrypoint
-```
-
-## 用法
-
-推荐从仓库根目录进入：
-
-```bash
-# 纯本地状态，不启动 GPU
+```powershell
 python main.py 022 status
-
-# 远程 probe
+python main.py 022 smoke --dry-run
 python main.py 022 probe
-
-# 无成本检查最终 smoke 参数
-python main.py 022 smoke --dry-run --mode shape
-
-# 真正付费 smoke
 python main.py 022 smoke --i-know-this-costs-money --mode shape
 python main.py 022 smoke --i-know-this-costs-money --mode full
 ```
 
-也可以直接：
+在当前目录亦可直接运行：
 
-```bash
-cd 022-hunyuan3d-2.1
+```powershell
+modal run app.py status
+modal run app.py smoke --dry-run
 modal run app.py probe
 modal run app.py smoke --i-know-this-costs-money --mode full
 ```
 
-默认 smoke 使用 `chair.png`、`seed=42`、6 views、paint resolution 512。
+shape 只生成 Shape GLB；full 执行 Shape + Paint；paint_only 需要 --mesh-url 传入公开 HTTPS GLB。
 
-输出进入：
+默认参考图片为 TripoSR 项目的 chair.png，Seed=42、Shape 50 步、Octree=384、Paint 6 views、512 分辨率、4096 纹理。
+
+## 输出
+
+Modal Volume：`modal-lab-hunyuan3d21-outputs`
 
 ```text
-modal-lab-hunyuan3d21-outputs
-├── meshes/<name>.glb
-├── meshes/<name>_meta.json
-├── benchmarks/<name>.json
-└── inputs/<name>.png
+meshes/<name>.glb
+meshes/<name>_meta.json
+meshes/<name>_source/   # Paint 官方 OBJ/MTL 和原始 Albedo/Metallic/Roughness 贴图
+benchmarks/<name>.json
+inputs/<name>.png
 ```
 
-下载结果直接使用 Modal Volume CLI，不再额外包装：
+对 full / paint_only 会检查 GLB 的 Base Color 与 Metallic-Roughness 贴图引用；原始 OBJ、MTL 和贴图也会单独存档，便于检查导出质量。
 
-```bash
-modal volume get modal-lab-hunyuan3d21-outputs meshes/smoke_l40s.glb ./viewer/
-```
+注意：官方 PBR 转换函数在当前工作目录创建临时文件（temp.glb、mr_combined.png），本实验单 Worker 串行使用；若未来开启单容器并发，应先处理这个官方函数的共享临时文件风险。
 
-## 已有 L40S 基线
+## 现状与验证边界
 
-当前 L40S smoke（`chair.png`, seed 42）：shape `29.95s`（request `30.10s`）、峰值 `7.63 GiB`；full 为 shape `31.77s` + paint load `19.71s` + paint `37.66s`，request 总计 `89.43s`、峰值 `20.22 GiB`，GLB `1.28 MB`。纹理前处理直接用 `trimesh` + `fast-simplification` 收敛到 40k faces，不依赖 Open3D/PyVista。
+- 已进行本地 Python 语法、CLI、单元测试和源码调用路径检查。
+- **尚未在 Modal 上对重写版完成付费 GPU 全流程验证**，不能把此前的 29.95 秒 Shape / 89.43 秒 Full 视为新脚本实测成绩。
+- 不面向不可信用户公开输入 URL；_fetch() 不是完整 SSRF 防护。
+- paint_only 当前仍需先加载 Shape（与旧脚本一致）。
+- 用户原有备份 app-副本.py 保留，已有 viewer/ 产物不受影响。
 
-`seconds_total` 和成本估算是 request scope：包含输入预处理和 lazy paint load，不包含 container 启动与 `@modal.enter()` 的 shape 模型加载。
-
-## 测试
-
-```bash
-python -m unittest discover -s 022-hunyuan3d-2.1/tests -v
-python -m py_compile 022-hunyuan3d-2.1/app.py
-python main.py 022 status
-python main.py 022 smoke --dry-run
-```
-
-这些验证不会启动付费 GPU。
+腾讯官方模型及源码遵循其仓库中的授权条款。
