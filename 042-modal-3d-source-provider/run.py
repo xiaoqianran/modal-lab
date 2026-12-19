@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#   "modal==1.5.4",
+#   "modal==1.7.1",
 #   "pillow>=11,<13",
 # ]
 # ///

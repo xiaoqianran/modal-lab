@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#   "modal[api-proxy-support]==1.5.4",
+#   "modal[api-proxy-support]==1.7.1",
 #   "pillow>=11,<13",
 #   "numpy>=1.26,<3",
 #   "scipy>=1.12,<2",

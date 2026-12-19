@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["modal==1.5.4"]
+# dependencies = ["modal==1.7.1"]
 # ///
 from __future__ import annotations
 
