@@ -227,11 +227,24 @@ def _pip_wheel(args: list[str], out: Path, env: dict) -> int:
     return subprocess.call(cmd, env=env)
 
 
+# Per interpreter, not on the shared wheel volume: new workers still install.
+_installed_wheel_set = None
+
+
 def _install_sm120_wheels() -> list[str]:
+    global _installed_wheel_set
     d = _wheel_cache_dir()
     whls = sorted(d.glob("*.whl"))
     if not whls:
         raise RuntimeError(f"no sm_120 wheels in {d}; run build-sm120 first")
+    signature = []
+    for wheel in whls:
+        info = wheel.stat()
+        signature.append((wheel, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino))
+    if signature == _installed_wheel_set:
+        print("[wheels] reuse: unchanged wheels already installed in this worker", flush=True)
+        return [w.name for w in whls]
+    _installed_wheel_set = None  # A failed pip run can leave a partially changed environment.
     cmd = [
         sys.executable,
         "-m",
@@ -243,6 +256,7 @@ def _install_sm120_wheels() -> list[str]:
     ]
     print("INSTALL:", " ".join(cmd), flush=True)
     subprocess.check_call(cmd)
+    _installed_wheel_set = signature
     return [w.name for w in whls]
 
 
